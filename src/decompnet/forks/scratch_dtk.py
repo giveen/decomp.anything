@@ -430,6 +430,40 @@ def _differing(root: Path, game_id: str, log_tail: str) -> list[str] | None:
     return failed or None
 
 
+_JUMP_TABLE = re.compile(r"While loading object '([^']+)'[\s\S]*?jump table entries starting at \d+:0x([0-9A-Fa-f]{8})"
+                         r"\s*\n\s*\d+: Invalid jump table entry 0x[0-9A-Fa-f]+ at \d+:0x([0-9A-Fa-f]{8})")
+
+
+def _jump_table_hint(root: Path, game_id: str, log_tail: str) -> str | None:
+    """dtk's first analysis can miss a switch's jump table and keep it in one object with the data after it (Bloody
+    Roar: Primal Fury's 8-entry table at 0x8019612C, in a 0x6B0-byte object with strings). Read back, the switch
+    finds the table again and dtk takes the whole object as its entries ("Invalid jump table entry" at the first
+    string). The table is declared to end where the bad entry starts, and what follows becomes an object of its own.
+    Returns the table's address, or None when there's nothing left to try."""
+    m = _JUMP_TABLE.search(log_tail)
+    if not m:
+        return None
+    obj, start, bad = m.group(1), int(m.group(2), 16), int(m.group(3), 16)
+    config = root / "config" / game_id
+    path = config / "rels" / Path(obj).stem / "symbols.txt" if obj.endswith(".rel") else config / "symbols.txt"
+    if not path.exists() or bad <= start:
+        return None
+    lines = path.read_text(encoding="utf-8").splitlines()
+    for i, ln in enumerate(lines):
+        mm = re.match(r"^\S+ = (\.?\w+):0x([0-9A-Fa-f]{8});.*?size:0x([0-9A-Fa-f]+)", ln)
+        if not mm or int(mm.group(2), 16) != start:
+            continue
+        end = start + int(mm.group(3), 16)
+        if bad >= end:
+            return None  # already split here: dtk didn't take it
+        sec = mm.group(1)
+        lines[i:i + 1] = [f"jumptable_{start:08X} = {sec}:0x{start:08X}; // type:object size:0x{bad - start:X} scope:local",
+                          f"lbl_{bad:08X} = {sec}:0x{bad:08X}; // type:object size:0x{end - bad:X}"]
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return f"0x{start:08X}"
+    return None
+
+
 def _overlap_hint(root: Path, game_id: str, log_tail: str) -> str | None:
     """dtk stops at "Overlapping functions A-B -> C" when hand-written code looks like a function starting inside
     another: Mario Kart Wii's DWCi_Np_CPUCopyFast, a copy routine with entry points of its own, which dtk's first
@@ -664,6 +698,8 @@ write_asm: true
             log("the program's entry point is __start (CodeWarrior links from it)")
         elif (hint := _overlap_hint(root, gid, tail)):
             log(f"code at {hint} is hand-written, with branch targets of its own: analysing again")
+        elif (table := _jump_table_hint(root, gid, tail)):
+            log(f"the jump table at {table} was read together with the data after it: ending it there, analysing again")
         elif (renamed := _unique_sections(root, gid)):
             log(f"the program has sections of its own (named {', '.join(renamed)} here): analysing again")
         elif (named := _standard_module_sections(root, gid)):
