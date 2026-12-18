@@ -599,10 +599,22 @@ def _drop_module(root: Path, game_id: str, log_tail: str) -> list[str] | None:
     return names
 
 
+def built_with_prodg(dol: bytes) -> bool:
+    """SN Systems' ProDG (a GCC) built the program: its runtime library leaves "see ProDG manual" messages in it
+    (P.N. 03). CodeWarrior games don't carry the name."""
+    return b"ProDG" in dol
+
+
 def create(root: Path, game: Path, *, compiler: str | None = None, log=print) -> dict:
     """Make the project in `root` (which must not exist yet) and build it once. Returns facts about the game."""
     info = game_info(game)
     gid, platform = info["id"], info["platform"]
+    if built_with_prodg(info["dol"]):
+        # dtk-template's projects are CodeWarrior's: GCC's code would never match, and decomp-toolkit's analysis
+        # stops on GCC's setjmp/longjmp exception handling ("Can't finalize function without known end")
+        raise ForkError(f"{info['title']} ({gid}) was built with SN Systems' ProDG, a GCC compiler, not Metrowerks "
+                        "CodeWarrior. decomp.anything sets up GameCube and Wii games for CodeWarrior only, so none of "
+                        "its functions could match: ProDG-built games aren't supported yet.")
     compiler = compiler or (WII_DEFAULT if platform == "wii" else GC_DEFAULT)
     template = toolchains.ensure("dtk-template", log=log)
     shutil.copytree(template, root, ignore=shutil.ignore_patterns(".decompnet-toolchain.json"))

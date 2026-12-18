@@ -208,3 +208,22 @@ def test_modules_that_need_a_module_the_disc_keeps_compressed_are_left_out_at_on
     assert scratch_dtk._drop_module(tmp_path, gid, tail) == ["ev000b", "ev000c"]
     text = cfg.read_text()
     assert "\n- object: files/adv00.rel" in text and "\n- object: files/ev000b.rel" not in text and "# - object: files/ev000c.rel" in text
+
+
+def test_a_game_built_with_prodg_is_refused_before_any_build(tmp_path, monkeypatch):
+    """P.N. 03 was built with SN Systems' ProDG (GCC): its functions could never match CodeWarrior's output, and
+    decomp-toolkit stops on GCC's exception handling. The import says so instead of failing on a build."""
+    import pytest
+
+    from decompnet.forks import scratch_dtk
+    from decompnet.forks.project import ForkError
+
+    dol = b"\0" * 0x100 + b"Hook _register_malloc to your malloc rountine - see ProDG manual.\0"
+    assert scratch_dtk.built_with_prodg(dol)
+    assert not scratch_dtk.built_with_prodg(b"\0" * 0x100 + b"Metrowerks Target Resident Kernel\0")
+    monkeypatch.setattr(scratch_dtk, "game_info", lambda game: {
+        "id": "GPNE08", "platform": "gc", "title": "P.N.03", "kind": "disc", "dol": dol})
+    monkeypatch.setattr(scratch_dtk.toolchains, "ensure", lambda *a, **k: pytest.fail("no project is set up"))
+    with pytest.raises(ForkError, match="ProDG"):
+        scratch_dtk.create(tmp_path / "project", tmp_path / "game.iso", log=lambda *_: None)
+    assert not (tmp_path / "project").exists()
