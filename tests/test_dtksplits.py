@@ -208,3 +208,26 @@ def test_modules_that_need_a_module_the_disc_keeps_compressed_are_left_out_at_on
     assert scratch_dtk._drop_module(tmp_path, gid, tail) == ["ev000b", "ev000c"]
     text = cfg.read_text()
     assert "\n- object: files/adv00.rel" in text and "\n- object: files/ev000b.rel" not in text and "# - object: files/ev000c.rel" in text
+
+
+def test_a_jump_table_read_with_the_data_after_it_is_split_off(tmp_path):
+    """Bloody Roar: Primal Fury: dtk's first analysis keeps an 8-entry jump table at 0x8019612C in one 0x6B0-byte
+    object, then reads that object back as the table ("Invalid jump table entry" at a string). The table ends where
+    the bad entry starts, and the rest is an object of its own."""
+    from decompnet.forks.scratch_dtk import _jump_table_hint
+
+    (tmp_path / "config" / "GBLE52").mkdir(parents=True)
+    path = tmp_path / "config" / "GBLE52" / "symbols.txt"
+    path.write_text("lbl_80196120 = .data:0x80196120; // type:object size:0xC\n"
+                    "lbl_8019612C = .data:0x8019612C; // type:object size:0x6B0\n", encoding="utf-8")
+    tail = ("Failed: While loading object 'main.dol'\n\nCaused by:\n"
+            "    0: While fetching jump table entries starting at 7:0x8019612C\n"
+            "    1: Invalid jump table entry 0x636D6E2F at 7:0x8019614C\n"
+            "    2: Failed to locate section @ 0x636D6E2F\n")
+    assert _jump_table_hint(tmp_path, "GBLE52", tail) == "0x8019612C"
+    assert path.read_text(encoding="utf-8").splitlines() == [
+        "lbl_80196120 = .data:0x80196120; // type:object size:0xC",
+        "jumptable_8019612C = .data:0x8019612C; // type:object size:0x20 scope:local",
+        "lbl_8019614C = .data:0x8019614C; // type:object size:0x690"]
+    assert _jump_table_hint(tmp_path, "GBLE52", tail) is None  # said once: no loop
+    assert _jump_table_hint(tmp_path, "GBLE52", "some other failure") is None
